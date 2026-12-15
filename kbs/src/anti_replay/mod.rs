@@ -21,6 +21,11 @@ pub struct AntiReplayRecord {
     pub version: u8,
     pub boot_counter: u64,
     pub nonce: String, // 32-character hex string representing 16 raw bytes
+    /// CocoonFS's internal filesystem update counter, as last synced by SVSM,
+    /// a 32-character hex string representing a 16-byte little-endian u128.
+    /// `None` until the first register-nonce or sync-fs-counter call reports one.
+    #[serde(default)]
+    pub fs_update_counter: Option<String>,
     #[serde(default)]
     pub active_lease: Option<String>, // Active Session ID holding the lease
     #[serde(default)]
@@ -353,6 +358,7 @@ impl AntiReplayManager {
             version: payload.version.unwrap_or(1),
             boot_counter: payload.new_boot_counter,
             nonce: payload.new_nonce,
+            fs_update_counter: existing.as_ref().and_then(|r| r.fs_update_counter.clone()),
             active_lease: existing.as_ref().and_then(|r| r.active_lease.clone()),
             lease_expiry: existing.as_ref().and_then(|r| r.lease_expiry),
         };
@@ -392,6 +398,8 @@ impl AntiReplayManager {
             resource_id: String,
             boot_counter: Option<u64>,
             nonce: String,
+            #[serde(default)]
+            fs_update_counter: Option<String>,
         }
 
         let payload: RegisterPayload =
@@ -404,10 +412,22 @@ impl AntiReplayManager {
             return Err(AntiReplayError::BadRequest("nonce must be 16 bytes".into()));
         }
 
+        if let Some(ref fs_update_counter) = payload.fs_update_counter {
+            let counter_bytes = hex::decode(fs_update_counter).map_err(|e| {
+                AntiReplayError::BadRequest(format!("Invalid hex fs_update_counter: {e}"))
+            })?;
+            if counter_bytes.len() != 16 {
+                return Err(AntiReplayError::BadRequest(
+                    "fs_update_counter must be 16 bytes".into(),
+                ));
+            }
+        }
+
         let record = AntiReplayRecord {
             version: payload.version.unwrap_or(1),
             boot_counter: payload.boot_counter.unwrap_or(1),
             nonce: payload.nonce,
+            fs_update_counter: payload.fs_update_counter,
             active_lease: None,
             lease_expiry: None,
         };
